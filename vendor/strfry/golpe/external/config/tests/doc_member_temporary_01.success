@@ -1,0 +1,20 @@
+(temporary template)  // Can occur before...
+
+template
+{
+    host = "127.0.0.1"
+    port = 6000
+    version = 42
+}
+
+foo = (template) +
+{
+    host = "127.0.0.2"
+}
+
+bar = (template) +
+{
+    port = 6001
+}
+
+(temporary template)  // ...and/or after.

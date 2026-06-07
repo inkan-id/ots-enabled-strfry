@@ -1,0 +1,19 @@
+[Unit]
+Description=OTS bounded recent kind-31045 reindex
+After=ots-enabled-strfry.service ots-advance.service
+
+[Service]
+Type=oneshot
+User=strfry
+Group=strfry
+LimitNOFILE=1048576
+Environment=NODE=/usr/bin/node
+Environment=STRFRY_BIN=/opt/ots-enabled-strfry/bin/strfry
+Environment=STRFRY_CONF=/opt/ots-enabled-strfry/config/strfry.conf
+Environment=OTS_PLUGIN_MJS=/opt/ots-enabled-strfry/plugins/ots-write-policy.mjs
+Environment=OTS_ASSET_DIR=/opt/ots-enabled-strfry/ots/asset
+Environment=OTS_INDEX_DIR=/opt/ots-enabled-strfry/ots/index
+Environment=OTS_REINDEX_WINDOW_SECONDS=172800
+ExecStart=/opt/ots-enabled-strfry/scripts/ots-reindex-recent.sh
+TimeoutStartSec=600
+Nice=15

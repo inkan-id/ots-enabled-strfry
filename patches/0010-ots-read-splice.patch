@@ -1,0 +1,174 @@
+--- a/src/OtsCompose.h
++++ b/src/OtsCompose.h
+@@ -0,0 +1,119 @@
++#pragma once
++
++// Pillar-3 read-splice helper (patches/0010). For a composable-kind
++// reference event being delivered to a CLIENT, look up the tiny
++// 49-byte side-index record the Node plugin wrote (sharded plain file —
++// no DB engine, so no lmdb-js↔system-liblmdb mismatch), then fetch the
++// winning kind-31045 from strfry's OWN db (reusing the caller's txn —
++// no nested txn) and assemble `,"ots":{v,st,h,p}` spliced before the
++// event's final `}`. FAIL-OPEN: any anomaly → std::nullopt (caller
++// sends the event unmodified). Called ONLY from the 3 client-delivery
++// sites (RelayReqWorker onEvent, RelayReqMonitor new-sub + DBChange) ⇒
++// REQ-only by construction; negentropy/mesh use other paths untouched.
++
++#include <cstdlib>
++#include <cstdint>
++#include <string>
++#include <string_view>
++#include <optional>
++#include <fstream>
++#include <tao/json.hpp>
++
++#include "events.h"
++
++inline bool otsComposableKind(uint64_t k) {
++    return k == 1 || k == 6 || k == 7 || k == 16 || k == 1111 ||
++           k == 30023 || k == 31987; // never 31045
++}
++
++inline int otsHexNib(char c) {
++    if (c >= '0' && c <= '9') return c - '0';
++    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
++    return -1;
++}
++
++// read the 49-byte record for ref id `idHex` (lowercase 64-hex):
++//   <OTS_INDEX_DIR>/<id[0:2]>/<id>.bin   (sideIndexCodec layout, LE)
++// out: version,minHeight,state(0/1),best32 (raw 32-byte 31045 id)
++inline bool otsReadSideIndex(std::string_view idHex, uint32_t &version,
++                             uint32_t &minHeight, uint8_t &state,
++                             unsigned char best32[32]) {
++    const char *dir = std::getenv("OTS_INDEX_DIR");
++    if (!dir || !*dir || idHex.size() != 64) return false;
++    std::string path = std::string(dir) + "/" +
++        std::string(idHex.substr(0, 2)) + "/" + std::string(idHex) + ".bin";
++    std::ifstream f(path, std::ios::binary);
++    if (!f) return false;
++    unsigned char buf[49];
++    f.read(reinterpret_cast<char *>(buf), 49);
++    if (f.gcount() != 49) return false;
++    version  = (uint32_t)buf[0] | ((uint32_t)buf[1] << 8) |
++               ((uint32_t)buf[2] << 16) | ((uint32_t)buf[3] << 24);
++    state    = buf[4];
++    minHeight = (uint32_t)buf[5] | ((uint32_t)buf[6] << 8) |
++               ((uint32_t)buf[7] << 16) | ((uint32_t)buf[8] << 24);
++    // buf[9..17) = verifiedAt u64 (unused by the splice)
++    for (int i = 0; i < 32; i++) best32[i] = buf[17 + i];
++    return true;
++}
++
++inline std::optional<std::string>
++otsComposeMaybe(lmdb::txn &txn, Decompressor &decomp, std::string_view evJson) {
++    try {
++        tao::json::value j = tao::json::from_string(std::string(evJson));
++        if (!j.is_object()) return std::nullopt;
++        const auto *kp = j.find("kind");
++        if (!kp || !kp->is_integer()) return std::nullopt;
++        if (!otsComposableKind(kp->as<uint64_t>())) return std::nullopt;
++        const auto *ip = j.find("id");
++        if (!ip || !ip->is_string()) return std::nullopt;
++        std::string idHex = ip->get_string(); // ref event id (lowercase hex)
++
++        uint32_t version = 0, minHeight = 0;
++        uint8_t state = 0;
++        unsigned char best32[32];
++        if (!otsReadSideIndex(idHex, version, minHeight, state, best32))
++            return std::nullopt;
++
++        auto evOpt = lookupEventById(
++            txn, std::string_view(reinterpret_cast<char *>(best32), 32));
++        if (!evOpt) return std::nullopt; // winner not (yet) in db ⇒ fail-open
++
++        // Copy the ref JSON BEFORE getEventJson — it reuses `decomp`'s
++        // buffer and would clobber `evJson` (which may view that buffer).
++        std::string ref(evJson);
++        std::string_view k31 =
++            getEventJson(txn, decomp, evOpt->primaryKeyId);
++
++        tao::json::value kj = tao::json::from_string(std::string(k31));
++        if (!kj.is_object()) return std::nullopt;
++        const auto *cp = kj.find("content");
++        if (!cp || !cp->is_string()) return std::nullopt;
++
++        // SAFETY GUARD (HOLD_PENDING_STOREMISS_PLAN.md §3.2 / §5.4):
++        // pending-storemiss (state byte = 2) is BOOKKEEPING ONLY — the
++        // proof has a Bitcoin attestation but the relay's header chain
++        // could not yet verify it. Never expose to clients. The hourly
++        // reindex job will either upgrade to complete or REMOVE the
++        // entry once headers catch up.
++        if (state == 2) return std::nullopt;
++
++        tao::json::value o = tao::json::empty_object;
++        o["v"] = (std::uint64_t)version;
++        o["st"] = (state == 1) ? "complete" : "pending";
++        o["h"] = (std::uint64_t)minHeight;
++        o["p"] = cp->get_string(); // the .ots base64 (single-copy: from db)
++        std::string frag = ",\"ots\":" + tao::json::to_string(o);
++
++        auto pos = ref.find_last_of('}');
++        if (pos == std::string::npos) return std::nullopt;
++        std::string out;
++        out.reserve(ref.size() + frag.size());
++        out.append(ref, 0, pos);
++        out += frag;
++        out.append(ref, pos, std::string::npos);
++        return out;
++    } catch (...) {
++        return std::nullopt; // fail-open
++    }
++}
+--- a/src/apps/relay/RelayReqWorker.cpp
++++ b/src/apps/relay/RelayReqWorker.cpp
+@@ -1,5 +1,6 @@
+ #include "RelayServer.h"
+ #include "QueryScheduler.h"
++#include "OtsCompose.h"
+ 
+ 
+ void RelayServer::runReqWorker(ThreadPool<MsgReqWorker>::Thread &thr) {
+@@ -8,7 +9,9 @@
+ 
+     queries.onEvent = [&](lmdb::txn &txn, const auto &sub, uint64_t levId, std::string_view eventPayload){
+         if (sub.countOnly) return;
+-        sendEvent(sub.connId, sub.subId, decodeEventPayload(txn, decomp, eventPayload, nullptr, nullptr));
++        std::string _otsRaw(decodeEventPayload(txn, decomp, eventPayload, nullptr, nullptr));
++        auto _otsC = otsComposeMaybe(txn, decomp, _otsRaw);
++        sendEvent(sub.connId, sub.subId, _otsC ? std::string_view(*_otsC) : std::string_view(_otsRaw));
+     };
+ 
+     queries.onComplete = [&](lmdb::txn &, Subscription &sub, uint64_t total){
+--- a/src/apps/relay/RelayReqMonitor.cpp
++++ b/src/apps/relay/RelayReqMonitor.cpp
+@@ -1,6 +1,7 @@
+ #include "RelayServer.h"
+ 
+ #include "ActiveMonitors.h"
++#include "OtsCompose.h"
+ 
+ 
+ 
+@@ -32,7 +33,9 @@
+ 
+                 env.foreach_Event(txn, [&](auto &ev){
+                     if (msg->sub.filterGroup.doesMatch(PackedEventView(ev.buf))) {
+-                        sendEvent(connId, msg->sub.subId, getEventJson(txn, decomp, ev.primaryKeyId));
++                        { std::string _otsRaw(getEventJson(txn, decomp, ev.primaryKeyId));
++                          auto _otsC = otsComposeMaybe(txn, decomp, _otsRaw);
++                          sendEvent(connId, msg->sub.subId, _otsC ? std::string_view(*_otsC) : std::string_view(_otsRaw)); }
+                     }
+ 
+                     return true;
+@@ -50,7 +53,9 @@
+             } else if (std::get_if<MsgReqMonitor::DBChange>(&newMsg.msg)) {
+                 env.foreach_Event(txn, [&](auto &ev){
+                     monitors.process(txn, ev, [&](RecipientList &&recipients, uint64_t levId){
+-                        sendEventToBatch(std::move(recipients), std::string(getEventJson(txn, decomp, levId)));
++                        { std::string _otsRaw(getEventJson(txn, decomp, levId));
++                          auto _otsC = otsComposeMaybe(txn, decomp, _otsRaw);
++                          sendEventToBatch(std::move(recipients), _otsC ? std::move(*_otsC) : std::move(_otsRaw)); }
+                     });
+                     return true;
+                 }, false, currEventId + 1);

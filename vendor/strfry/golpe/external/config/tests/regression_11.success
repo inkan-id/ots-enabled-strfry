@@ -1,0 +1,30 @@
+(temporary a.a)
+
+(permanent b.a)
+
+(temporary c.a)
+(temporary c.a)
+
+(permanent d.a)
+(permanent d.a)
+
+(permanent e.a)
+(temporary e.a)
+
+(temporary f.a)
+(permanent f.a)
+
+(temporary g.a)
+(permanent g.a)
+(temporary g.a)
+(permanent g.a)
+
+h = 1
+i = 2
+
+(permanent h)
+h = delete
+
+(temporary i)
+i = delete
+(permanent i)

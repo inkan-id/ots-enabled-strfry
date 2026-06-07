@@ -1,0 +1,11 @@
+--- a/golpe/pre-build.pl
++++ b/golpe/pre-build.pl
+@@ -8,7 +8,7 @@
+ 
+ my $gitVer;
+ 
+-$gitVer = `git describe --tags 2>/dev/null`;
++$gitVer = $ENV{'APP_GIT_VERSION'} || `git describe --tags 2>/dev/null`;
+ chomp $gitVer;
+ 
+ if ($?) {

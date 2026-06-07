@@ -1,0 +1,16 @@
+(temporary foo)
+(temporary foo.baz)
+
+foo
+{
+    bar
+    {
+        a = 1
+    }
+    baz
+    {
+        b = 2
+    }
+}
+
+ttt = (foo)

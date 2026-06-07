@@ -1,0 +1,18 @@
+{
+  "name": "ots-enabled-strfry-plugin",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "GPL-3.0-or-later",
+  "description": "strfry write-policy plugin for OTS proof-carrier validation and side-index maintenance.",
+  "scripts": {
+    "build": "npm run build:plugin && npm run build:advance",
+    "build:plugin": "esbuild src/main.ts --bundle --platform=node --target=node20 --format=esm --outfile=dist/ots-write-policy.mjs --define:import.meta.env={}",
+    "build:advance": "esbuild src/advanceWindow.ts --bundle --platform=node --target=node20 --format=esm --outfile=dist/advance-window.mjs --define:import.meta.env={}",
+    "test": "node scripts/run-tests.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.0"
+  },
+  "comment": "Side-index is a tiny 49-byte metadata-only record per ref id, stored as sharded plain files. Deployable artifact = dist/ots-write-policy.mjs plus dist/advance-window.mjs plus asset/header-window-949534.bin; relay host needs only node."
+}

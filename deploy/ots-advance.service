@@ -1,0 +1,16 @@
+[Unit]
+Description=OTS header-window advance
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=strfry
+Group=strfry
+Environment=NODE=/usr/bin/node
+Environment=OTS_ADVANCE_MJS=/opt/ots-enabled-strfry/plugins/advance-window.mjs
+Environment=OTS_ASSET_DIR=/opt/ots-enabled-strfry/ots/asset
+Environment=OTS_HEADER_SOURCES=https://mempool.space/api,https://blockstream.info/api
+ExecStart=/opt/ots-enabled-strfry/scripts/ots-advance.sh
+TimeoutStartSec=900
+Nice=10

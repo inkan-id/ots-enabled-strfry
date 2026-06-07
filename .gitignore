@@ -1,0 +1,30 @@
+# build workspace (vendored copy + compiled artifacts) — reproducible, never committed
+/build/workspace/
+/build/.fetch-workspace/
+*.o
+*.d
+
+# strfry runtime state / database — NEVER commit
+strfry-db/
+*.mdb
+ots-index/
+
+# secrets — never commit (TLS keys/certs, env)
+*.pem
+*.key
+*.crt
+.env
+
+.vscode/
+.DS_Store
+
+# node deps + bundle output (regenerated; deploy artifact is built, not committed)
+node_modules/
+/plugin/dist/
+
+# vendor/ is a PINNED, byte-for-byte mirror of upstream strfry — it must
+# stay complete regardless of the artifact/secret globs above (those are
+# meant for OUR tree, not upstream's test fixtures e.g. uWebSockets'
+# sample key.pem/cert.pem). Force-include everything under vendor/.
+!vendor/
+!vendor/**

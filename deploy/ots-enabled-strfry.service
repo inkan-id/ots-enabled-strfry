@@ -1,0 +1,20 @@
+[Unit]
+Description=OTS-enabled strfry Nostr relay
+After=network.target
+Wants=network.target
+
+[Service]
+Type=simple
+User=strfry
+Group=strfry
+WorkingDirectory=/opt/ots-enabled-strfry
+Environment=OTS_INDEX_DIR=/opt/ots-enabled-strfry/ots/index
+ExecStart=/opt/ots-enabled-strfry/bin/strfry --config /opt/ots-enabled-strfry/config/strfry.conf relay
+Restart=always
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+LimitNOFILE=1048576
+
+[Install]
+WantedBy=multi-user.target
