@@ -26,7 +26,7 @@
 +
 +inline bool otsComposableKind(uint64_t k) {
 +    return k == 1 || k == 6 || k == 7 || k == 16 || k == 1111 ||
-+           k == 30023 || k == 31987; // never 31045
++           k == 30023 || k == 31066 || k == 31987; // never 31045
 +}
 +
 +inline int otsHexNib(char c) {
